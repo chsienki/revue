@@ -58,6 +58,10 @@ revue auto-detects a free port starting at 7878 and opens your browser.
 
 5. **Switch layouts** — In Settings, choose Side-by-side or Inline. Side-by-side mode automatically renders pure add/delete files inline (no empty panel).
 
+6. **Switch a file's view** — Each file header has a `Diff | Before | After` toggle. Before and After show the whole file as it was before / after the changes with only the changed lines highlighted; you can still comment on any line. Markdown files also get **Preview**, which renders the document (relative images included).
+
+7. **See where a hunk is** — Hunk headers show the enclosing method/function (e.g. `@@ -11,11 +11,11 @@ public int Method1(string s)`), using git's language-aware drivers for C#, C/C++, Java, Go, Python, Rust, Ruby and more, plus a built-in pattern for JavaScript/TypeScript. A repo's own `.gitattributes` still takes precedence.
+
 ### Leaving comments
 
 1. **Click any line number** in the diff to open a comment box.
@@ -145,6 +149,8 @@ revue/
 | GET | `/api/log?base=X&head=Y` | Git log between two refs |
 | GET | `/api/diff?base=X&head=Y&ignoreWhitespace=bool` | Diff for all files (includes untracked) |
 | GET | `/api/file-diff?base=X&head=Y&file=F&context=N` | Diff for a single file with configurable context |
+| GET | `/api/file-content?base=X&head=Y&file=F&side=old\|new` | Whole file on one side of the comparison (Before/After/Preview views) |
+| GET | `/api/raw?base=X&head=Y&file=F&side=old\|new` | Raw file bytes (images in markdown preview), served under a sandboxing CSP |
 | GET | `/api/comments` | Load all comments |
 | POST | `/api/comments` | Add or update a comment |
 | POST | `/api/comments/{id}/replies` | Add a reply to a comment |

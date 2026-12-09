@@ -9,6 +9,8 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/diff2html/bundles/css/diff2html.min.css" />
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11/styles/github-dark.min.css" />
 <script src="https://cdn.jsdelivr.net/npm/diff2html/bundles/js/diff2html-ui.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -682,6 +684,71 @@
   .d2h-file-wrapper.revue-viewed .revue-wrap-toggle { visibility: hidden; }
   .d2h-file-header { display: flex !important; align-items: center !important; }
 
+  /* Enclosing function/method git reports after the @@ range on hunk headers */
+  .revue-hunk-range { color: var(--text-dim); }
+  .revue-hunk-func { color: var(--text); font-weight: 600; margin-left: 0.75em; }
+
+  /* Per-file view switcher (diff / before / after / preview) */
+  .revue-view-toggle {
+    display: inline-flex; margin-left: auto; border: 1px solid var(--border);
+    border-radius: var(--radius); overflow: hidden; flex-shrink: 0;
+  }
+  .revue-view-toggle button {
+    font-family: inherit; line-height: normal; font-size: 0.6875rem;
+    background: none; border: none; color: var(--text-dim); padding: 1px 8px; cursor: pointer;
+  }
+  .revue-view-toggle button + button { border-left: 1px solid var(--border); }
+  .revue-view-toggle button:hover:not(:disabled):not(.active) { color: var(--text); background: var(--bg3); }
+  .revue-view-toggle button.active { background: var(--accent); color: #fff; }
+  .revue-view-toggle button:disabled { opacity: 0.4; cursor: default; }
+  .revue-view-toggle ~ .d2h-file-collapse { margin-left: 8px; }
+  .d2h-file-wrapper.revue-viewed .revue-view-toggle { visibility: hidden; }
+
+  /* Whole-file views: rendered as an all-added (After) or all-deleted (Before)
+     patch so line numbers, comments and clicks keep working. Only the lines
+     this diff actually changed keep their add/delete colour. */
+  .revue-fullview .d2h-file-stats, .revue-fullview .d2h-tag { display: none !important; }
+  .revue-fullview .d2h-code-line-prefix { display: none !important; }
+  .revue-fullview tbody > tr:first-child { display: none !important; }
+  .revue-fullview tr:not(.revue-changed) td.d2h-ins,
+  .revue-fullview tr:not(.revue-changed) td.d2h-del,
+  .revue-fullview tr:not(.revue-changed) .d2h-code-line { background: var(--bg) !important; }
+  .revue-fullview tr:not(.revue-changed) td.d2h-code-linenumber:not(:hover) { background: var(--bg2) !important; }
+  .revue-fullview-new .d2h-code-linenumber .line-num1,
+  .revue-fullview-old .d2h-code-linenumber .line-num2 { display: none !important; }
+  /* width: 1% shrinks the gutter to its content instead of taking a share of
+     the table's spare width */
+  .revue-fullview td.d2h-code-linenumber { display: table-cell !important; padding: 0 !important; min-width: 0 !important; width: 1% !important; }
+  .revue-fullview .d2h-code-linenumber .line-num1,
+  .revue-fullview .d2h-code-linenumber .line-num2 { display: block; text-align: right !important; padding: 2px 6px !important; min-width: 2.5em !important; }
+
+  /* Rendered markdown preview replaces the diff body */
+  .revue-preview .d2h-file-diff, .revue-preview .d2h-files-diff { display: none !important; }
+  .d2h-file-wrapper.revue-viewed .revue-md-preview,
+  .d2h-file-wrapper.revue-viewed .revue-preview-comments { display: none; }
+  .revue-md-preview {
+    background: var(--bg); color: var(--text); padding: 1rem 2rem; line-height: 1.6;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 0.875rem;
+    overflow-x: auto; word-wrap: break-word;
+  }
+  .revue-md-preview h1, .revue-md-preview h2 { border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }
+  .revue-md-preview h1, .revue-md-preview h2, .revue-md-preview h3,
+  .revue-md-preview h4, .revue-md-preview h5, .revue-md-preview h6 { margin: 1.2em 0 0.6em; line-height: 1.25; }
+  .revue-md-preview a { color: var(--accent); }
+  .revue-md-preview code { font-family: var(--mono); font-size: 0.85em; background: var(--bg3); padding: 0.15em 0.35em; border-radius: var(--radius); }
+  .revue-md-preview pre { background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.75em 1em; overflow-x: auto; }
+  .revue-md-preview pre code { background: none; padding: 0; font-size: 0.8125rem; }
+  .revue-md-preview blockquote { margin: 0 0 1em; padding: 0 1em; color: var(--text-dim); border-left: 0.25em solid var(--border); }
+  .revue-md-preview table { border-collapse: collapse; margin: 0 0 1em; }
+  .revue-md-preview th, .revue-md-preview td { border: 1px solid var(--border); padding: 0.35em 0.8em; }
+  .revue-md-preview th { background: var(--bg2); }
+  .revue-md-preview img { max-width: 100%; }
+  .revue-md-preview ul, .revue-md-preview ol { padding-left: 2em; }
+  .revue-md-preview hr { border: none; border-top: 1px solid var(--border); }
+  .revue-md-preview-note { color: var(--text-dim); font-style: italic; }
+  .revue-preview-comments { padding: 0.5rem 1rem; border-top: 1px solid var(--border); background: var(--bg2); }
+  .revue-preview-comments-title { font-size: 0.75rem; color: var(--text-dim); margin-bottom: 0.25rem; }
+
   /* Expand context button on hunk headers */
   .revue-expand-btn { background: none; border: none; color: inherit; cursor: pointer; font-size: 0.75rem; padding: 0; line-height: 1; }
 
@@ -1039,6 +1106,9 @@ let state = {
   ignoreWhitespace: false,
   diffLayout: 'side-by-side',
   fileContext: {},  // file -> context line count (default 5)
+  fileViews: {},          // file -> 'old' | 'new' | 'preview' (absent = diff)
+  fileContentCache: new Map(), // per-load cache of /api/file-content responses
+  viewPatches: new Map(), // file -> synthetic whole-file patch for the old/new views
   currentBranch: null,    // git branch we're checked out on (null = detached HEAD)
   showAllBranches: false, // when true, show comments from all branches
   showAllCommits: false,  // when true, show comments anchored to commits outside the viewed range
@@ -2231,6 +2301,7 @@ async function loadFiles() {
   const overlay = document.getElementById('loading-overlay');
   overlay.classList.add('active');
   state.fileContext = {};
+  state.fileContentCache = new Map();
   state.windowStart = 0;
   // Check if base ref is stale (non-blocking, runs in parallel)
   checkBaseRefStatus();
@@ -2333,10 +2404,11 @@ function computeGloballyInjectableIds() {
   const lineMapCache = new Map();
   for (const c of state.comments) {
     const f = filesByName.get(c.file);
-    if (!f || !f.patch) continue;
+    const patch = f && effectivePatch(f);
+    if (!patch) continue;
     let maps = lineMapCache.get(c.file);
     if (!maps) {
-      const lines = f.patch.split('\n');
+      const lines = patch.split('\n');
       maps = { old: buildLineMap(lines, 'old'), new: buildLineMap(lines, 'new') };
       lineMapCache.set(c.file, maps);
     }
@@ -2786,6 +2858,7 @@ async function renderAllDiffs(opts) {
     }
   });
 
+  await prepareFileViews();
   state._globallyInjectableIds = computeGloballyInjectableIds();
 
   const dv = document.getElementById('diffview-content');
@@ -2818,12 +2891,14 @@ async function renderAllDiffs(opts) {
     // the inline path -- there's no "before" side to compare against.
     for (const f of windowFiles) {
       if (!f.patch) continue;
+      const view = fileView(f);
+      const fullView = view === 'old' || view === 'new';
       const isAddOnly = f.deletions === 0;
       const isDeleteOnly = f.additions === 0;
-      const format = (isAddOnly || isDeleteOnly) ? 'line-by-line' : 'side-by-side';
+      const format = (fullView || isAddOnly || isDeleteOnly) ? 'line-by-line' : 'side-by-side';
       const fileTarget = document.createElement('div');
       diffsHost.appendChild(fileTarget);
-      const ui = new Diff2HtmlUI(fileTarget, f.patch, {
+      const ui = new Diff2HtmlUI(fileTarget, effectivePatch(f), {
         drawFileList: false,
         matching: 'lines',
         outputFormat: format,
@@ -2835,7 +2910,7 @@ async function renderAllDiffs(opts) {
     }
   } else {
     // Inline: render windowed files together
-    const fullDiff = windowFiles.map(f => f.patch).filter(Boolean).join('\n');
+    const fullDiff = windowFiles.map(f => effectivePatch(f)).filter(Boolean).join('\n');
     const ui = new Diff2HtmlUI(diffsHost, fullDiff, {
       drawFileList: false,
       matching: 'lines',
@@ -2868,14 +2943,24 @@ async function renderAllDiffs(opts) {
     if (state.wrappedFiles.has(f.file)) wrapper.classList.add('revue-wrap');
     if (commit && f.commit) decorateCommitHeader(f.commit, wrapper);
     if (pr) decoratePrHeader(f.pr, wrapper);
+    const view = fileView(f);
+    const patch = effectivePatch(f);
+    injectViewToggle(f, wrapper);
     injectWrapToggle(f.file, wrapper);
     wireViewedCheckbox(f.file, wrapper);
-    const injected = injectComments(f.file, f.patch, wrapper);
+    if (view === 'preview') {
+      renderMarkdownPreview(f, wrapper);
+      return;
+    }
+    if (view === 'old' || view === 'new') markChangedLines(f, view, wrapper);
+    const injected = injectComments(f.file, patch, wrapper);
     injected.forEach(id => injectedIds.add(id));
-    attachLineClickHandlers(f.file, f.patch, wrapper);
+    attachLineClickHandlers(f.file, patch, wrapper);
+    decorateHunkHeaders(wrapper);
     // Virtual files are a complete, fixed text -- there's no "more context"
-    // to fetch, so the expand-context controls would be dead weight.
-    if (!commit && !pr) attachExpandButtons(f.file, wrapper);
+    // to fetch, so the expand-context controls would be dead weight. Whole-file
+    // views already show everything.
+    if (!commit && !pr && view === 'diff') attachExpandButtons(f.file, wrapper);
   });
   state._injectedIds = injectedIds;
 
@@ -3261,6 +3346,222 @@ function renderCommentItem(container, c, file, { orphaned = false } = {}) {
     await renderAllDiffs();
   });
   container.appendChild(div);
+}
+
+// ── Per-file view modes (diff / before / after / markdown preview) ─────────────
+
+function isMarkdownFile(file) { return /\.(md|markdown|mdx)$/i.test(file); }
+
+// Reads the git extended header (everything before the first hunk) for the
+// facts the view switcher needs: rename source, add/delete, binary.
+function patchHeaderInfo(f) {
+  const info = { oldPath: f.file, added: false, deleted: false, binary: false };
+  for (const line of (f.patch || '').split('\n')) {
+    if (line.startsWith('@@')) break;
+    if (line.startsWith('rename from ')) info.oldPath = line.slice('rename from '.length);
+    else if (line.startsWith('new file mode') || line === '--- /dev/null') info.added = true;
+    else if (line.startsWith('deleted file mode') || line === '+++ /dev/null') info.deleted = true;
+    else if (line.startsWith('Binary files ') || line === 'GIT binary patch') info.binary = true;
+  }
+  return info;
+}
+
+// The views a file can switch between; virtual and binary files only get diff.
+function availableViews(f) {
+  if (isVirtualFile(f.file)) return [];
+  const info = patchHeaderInfo(f);
+  if (info.binary) return [];
+  const views = [
+    { id: 'diff', label: 'Diff', title: 'Show the changes' },
+    { id: 'old', label: 'Before', title: `Show the whole file before the changes (${state.base})`, disabled: info.added },
+    { id: 'new', label: 'After', title: `Show the whole file after the changes (${state.head === 'HEAD' ? 'working tree' : state.head})`, disabled: info.deleted },
+  ];
+  if (isMarkdownFile(f.file)) views.push({ id: 'preview', label: 'Preview', title: 'Render the markdown' });
+  return views;
+}
+
+function fileView(f) {
+  const view = state.fileViews[f.file];
+  return view && availableViews(f).some(v => v.id === view && !v.disabled) ? view : 'diff';
+}
+
+// The patch handed to diff2html and to comment line-mapping for a file.
+function effectivePatch(f) {
+  const view = fileView(f);
+  return (view === 'old' || view === 'new') && state.viewPatches.has(f.file) ? state.viewPatches.get(f.file) : f.patch;
+}
+
+// Which side a non-diff view reads. Preview shows the After side unless the file
+// was deleted, in which case the base is all there is.
+function viewSide(f, view) {
+  if (view === 'old') return 'old';
+  if (view === 'preview' && patchHeaderInfo(f).deleted) return 'old';
+  return 'new';
+}
+
+async function fetchFileContent(f, side) {
+  const path = side === 'old' ? patchHeaderInfo(f).oldPath : f.file;
+  const key = `${state.base}|${state.head}|${side}|${path}`;
+  if (!state.fileContentCache.has(key)) {
+    const q = `base=${encodeURIComponent(state.base)}&head=${encodeURIComponent(state.head)}&file=${encodeURIComponent(path)}&side=${side}`;
+    state.fileContentCache.set(key, api(`/api/file-content?${q}`).catch(e => ({ exists: false, error: e.message })));
+  }
+  return state.fileContentCache.get(key);
+}
+
+// Builds a single-hunk patch covering the whole file: every line added for the
+// head view, every line deleted for the base view. That keeps diff2html, line
+// numbering, comment sides and click-to-comment working unchanged.
+function buildWholeFilePatch(file, side, content) {
+  const lines = (content || '').replace(/\r\n?/g, '\n').split('\n');
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  const n = lines.length;
+  const prefix = side === 'old' ? '-' : '+';
+  const range = side === 'old' ? `@@ -1,${n} +0,0 @@` : `@@ -0,0 +1,${n} @@`;
+  return [`diff --git a/${file} b/${file}`, `--- a/${file}`, `+++ b/${file}`, range,
+    ...lines.map(l => prefix + l)].join('\n') + '\n';
+}
+
+// Fetches whatever the non-diff views on screen need, so rendering itself
+// stays synchronous and the scroll pin restores against the final layout.
+async function prepareFileViews() {
+  state.viewPatches = new Map();
+  state.previewContent = new Map();
+  const jobs = [];
+  for (const f of state.files) {
+    const view = fileView(f);
+    if (view === 'diff') continue;
+    const side = viewSide(f, view);
+    jobs.push(fetchFileContent(f, side).then(res => {
+      if (view === 'preview') { state.previewContent.set(f.file, res); return; }
+      if (res && res.exists && !res.binary) state.viewPatches.set(f.file, buildWholeFilePatch(f.file, side, res.content));
+    }));
+  }
+  await Promise.all(jobs);
+}
+
+function injectViewToggle(f, wrapper) {
+  const header = wrapper.querySelector('.d2h-file-header');
+  const views = availableViews(f);
+  if (!header || !views.length || header.querySelector('.revue-view-toggle')) return;
+  const current = fileView(f);
+  const group = document.createElement('span');
+  group.className = 'revue-view-toggle';
+  for (const v of views) {
+    const btn = document.createElement('button');
+    btn.textContent = v.label;
+    btn.title = v.disabled ? `${v.title} (the file doesn't exist there)` : v.title;
+    btn.disabled = !!v.disabled;
+    if (v.id === current) btn.classList.add('active');
+    btn.addEventListener('click', async e => {
+      e.stopPropagation();
+      if (v.id === fileView(f)) return;
+      if (v.id === 'diff') delete state.fileViews[f.file];
+      else state.fileViews[f.file] = v.id;
+      await renderAllDiffs();
+      renderFileList();
+    });
+    group.appendChild(btn);
+  }
+  const collapse = header.querySelector('.d2h-file-collapse');
+  header.insertBefore(group, collapse || null);
+}
+
+// In a whole-file view, colour only the lines this diff touched so the
+// change stays visible in context.
+function markChangedLines(f, view, wrapper) {
+  if (!state.viewPatches.has(f.file)) return;
+  wrapper.classList.add('revue-fullview', view === 'old' ? 'revue-fullview-old' : 'revue-fullview-new');
+  const changed = new Set();
+  let oldLine = 0, newLine = 0, inHunk = false;
+  for (const line of (f.patch || '').split('\n')) {
+    const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+    if (m) { oldLine = +m[1]; newLine = +m[2]; inHunk = true; continue; }
+    if (!inHunk) continue;
+    if (line.startsWith('+')) { if (view === 'new') changed.add(newLine); newLine++; }
+    else if (line.startsWith('-')) { if (view === 'old') changed.add(oldLine); oldLine++; }
+    else if (line.startsWith(' ')) { oldLine++; newLine++; }
+  }
+  const numClass = view === 'old' ? '.line-num1' : '.line-num2';
+  wrapper.querySelectorAll('td.d2h-code-linenumber').forEach(cell => {
+    const n = parseInt(cell.querySelector(numClass)?.textContent.trim(), 10);
+    if (changed.has(n)) cell.closest('tr')?.classList.add('revue-changed');
+  });
+}
+
+// Splits "@@ -a,b +c,d @@ context" so the enclosing function git reports
+// (via the userdiff drivers the server enables) stands out from the range.
+function decorateHunkHeaders(wrapper) {
+  wrapper.querySelectorAll('td.d2h-info:not(.d2h-code-side-linenumber):not(.d2h-code-linenumber)').forEach(td => {
+    const el = td.querySelector('.d2h-code-side-line, .d2h-code-line') || td;
+    if (el.dataset.revueHunk) return;
+    const m = /^\s*(@@ [^@]* @@)(.*)$/.exec(el.textContent);
+    if (!m) return;
+    el.dataset.revueHunk = '1';
+    const ctx = m[2].trim();
+    el.innerHTML = `<span class="revue-hunk-range">${escHtml(m[1])}</span>` +
+      (ctx ? `<span class="revue-hunk-func" title="Enclosing scope">${escHtml(ctx)}</span>` : '');
+  });
+}
+
+// Resolves a path referenced from a markdown file to a repo-relative path,
+// or null for anything that isn't a plain relative/root-relative link.
+function resolveRepoPath(fromFile, ref) {
+  if (!ref || /^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(ref)) return null;
+  const dir = fromFile.includes('/') ? fromFile.slice(0, fromFile.lastIndexOf('/') + 1) : '';
+  const base = ref.startsWith('/') ? 'https://repo/' : `https://repo/${dir}`;
+  try {
+    const url = new URL(ref, base);
+    return { path: decodeURIComponent(url.pathname.slice(1)), hash: url.hash };
+  } catch { return null; }
+}
+
+function renderMarkdownPreview(f, wrapper) {
+  wrapper.classList.add('revue-preview');
+  const res = state.previewContent.get(f.file);
+  const side = viewSide(f, 'preview');
+  const preview = document.createElement('div');
+  preview.className = 'revue-md-preview';
+  if (!window.marked || !window.DOMPurify) {
+    preview.innerHTML = '<p class="revue-md-preview-note">Markdown renderer failed to load.</p>';
+  } else if (!res || !res.exists || res.binary) {
+    preview.innerHTML = `<p class="revue-md-preview-note">${escHtml(res?.error || 'File content is not available.')}</p>`;
+  } else {
+    // The markdown comes from the branch under review, so sanitise before mounting.
+    preview.innerHTML = DOMPurify.sanitize(marked.parse(res.content, { gfm: true }));
+    const filePath = side === 'old' ? patchHeaderInfo(f).oldPath : f.file;
+    preview.querySelectorAll('img[src]').forEach(img => {
+      const target = resolveRepoPath(filePath, img.getAttribute('src'));
+      if (!target) return;
+      const q = `base=${encodeURIComponent(state.base)}&head=${encodeURIComponent(state.head)}&file=${encodeURIComponent(target.path)}&side=${side}`;
+      img.src = API + withRepo(`/api/raw?${q}`);
+    });
+    preview.querySelectorAll('a[href]').forEach(a => {
+      const href = a.getAttribute('href');
+      if (href.startsWith('#')) return;
+      const target = resolveRepoPath(filePath, href);
+      if (!target) { a.target = '_blank'; a.rel = 'noopener noreferrer'; return; }
+      // Relative links would navigate revue itself away; jump to the file if
+      // it's part of the diff, otherwise leave the link inert.
+      a.addEventListener('click', e => {
+        e.preventDefault();
+        if (state.files.some(x => x.file === target.path)) jumpToFile(target.path);
+      });
+      a.title = state.files.some(x => x.file === target.path) ? `Jump to ${target.path}` : `${target.path} (not in this diff)`;
+    });
+    if (window.hljs) preview.querySelectorAll('pre code').forEach(el => { try { hljs.highlightElement(el); } catch { } });
+  }
+  wrapper.appendChild(preview);
+
+  // Line comments can't anchor to rendered output; list them under the preview.
+  const comments = commentsForFile(f.file);
+  if (comments.length) {
+    const box = document.createElement('div');
+    box.className = 'revue-preview-comments';
+    box.innerHTML = `<div class="revue-preview-comments-title">${comments.length} comment${comments.length > 1 ? 's' : ''} on this file (switch to Diff to see them in place)</div>`;
+    comments.forEach(c => renderCommentItem(box, c, f.file, { orphaned: true }));
+    wrapper.appendChild(box);
+  }
 }
 
 // ── Per-file word-wrap toggle ──────────────────────────────────────────────

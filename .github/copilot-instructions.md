@@ -119,6 +119,19 @@ request.
 - **Inline**: All files rendered together in one diff2html call using `line-by-line` format.
 - When rendering per-file in SxS mode, each file gets its own `Diff2HtmlUI` instance.
 
+## Per-file views (Diff / Before / After / Preview)
+
+- `state.fileViews[file]` holds `'old' | 'new' | 'preview'` (absent = diff); session-only, not persisted. Virtual and binary files get no toggle; Before is disabled for added files, After for deleted ones (from `patchHeaderInfo()`).
+- Before/After render a synthetic single-hunk patch of the whole file -- all `-` lines for Before, all `+` for After -- built by `buildWholeFilePatch()` from `/api/file-content`. Because it is still a patch, diff2html, line numbers, comment sides and click-to-comment work unchanged. Always rendered `line-by-line`. `.revue-fullview` CSS neutralises colours except rows tagged `.revue-changed` (lines the real diff touched).
+- `effectivePatch(f)` is the patch used for rendering **and** comment line-mapping (`computeGloballyInjectableIds`), so comments outside the diff hunks show in place instead of under "Other comments".
+- `prepareFileViews()` runs at the start of `renderAllDiffs()` and fetches everything non-diff views need, so rendering stays synchronous and the scroll pin restores against the final layout. `state.fileContentCache` is cleared in `loadFiles()`.
+- Preview (markdown only) renders with `marked` + `DOMPurify` (CDN), hides the diff body via `.revue-preview`, rewrites relative `<img>` to `/api/raw`, turns relative links into jump-to-file, and lists the file's comments below since they can't anchor to rendered output.
+
+## Hunk header function context
+
+- `GitHelper.DiffArgs()` prefixes every patch-producing `git diff` with `-c core.attributesFile=<generated>` mapping extensions to git's built-in userdiff drivers (`csharp`, `cpp`, `python`, ...) plus `-c diff.revue-js.xfuncname=...` for JS/TS. The user's own global attributes file is appended (later lines win), and repo `.gitattributes` still overrides it.
+- `decorateHunkHeaders()` splits the `@@ ... @@ context` text into `.revue-hunk-range` and `.revue-hunk-func`; it must run before `attachExpandButtons()`, which mirrors the left SxS hunk text to the right panel.
+
 ## Commit messages as virtual diff files
 
 Commit messages flow through **the same pipeline as real file diffs** -- they are not a parallel UI. The backend synthesises a unified-diff patch per commit (one `+` line per message line) and returns it from `/api/diff` ahead of the real files; the frontend then renders, comment-injects, viewed-toggles, and tree-lists them with the same code that handles any other file.
@@ -338,6 +351,8 @@ and are unaffected.
 - `PUT /api/pr?repo=X&base=Y&head=Z` → accepts `{ title, body }` from the agent, stamps base/head/branch/generated, returns the `PrDraft`
 - `DELETE /api/pr?repo=X` → 200 or 404
 - `GET /api/file-diff?repo=Z&base=X&head=Y&file=F&ignoreWhitespace=bool` → `DiffFile`
+- `GET /api/file-content?repo=Z&base=X&head=Y&file=F&side=old|new` → `{ exists, binary, content }` (old = merge base, new = head or the working tree when head=HEAD; paths escaping the repo report `exists: false`)
+- `GET /api/raw?repo=Z&base=X&head=Y&file=F&side=old|new` → raw bytes with an image content type, under `Content-Security-Policy: sandbox` since the file comes from the branch under review
 - `GET /api/comments?repo=X` → `Comment[]`
 - `POST /api/comments?repo=X` → accepts `CommentRequest` (include `author`), returns `Comment`
 - `POST /api/comments/{id}/replies?repo=X` → accepts `{ author, body }`, returns `Reply` (repo optional: falls back to searching all stores for the id)

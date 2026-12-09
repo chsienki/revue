@@ -22,6 +22,165 @@ public static class GitHelper
         return stdout;
     }
 
+    public static byte[] RunGitBytes(string[] args, string cwd)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo("git")
+        {
+            WorkingDirectory = cwd,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+
+        using var proc = System.Diagnostics.Process.Start(psi)!;
+        var stderrTask = proc.StandardError.ReadToEndAsync();
+        using var ms = new MemoryStream();
+        proc.StandardOutput.BaseStream.CopyTo(ms);
+        proc.WaitForExit();
+        if (proc.ExitCode != 0)
+            throw new InvalidOperationException(stderrTask.Result.Trim());
+        return ms.ToArray();
+    }
+
+    // Git's built-in userdiff drivers know how to find the enclosing function
+    // for the "@@ ... @@ <context>" hunk line, but they only activate through
+    // gitattributes. Most repos never set them, leaving the default heuristic
+    // (first unindented line), which for indented C#/Java/etc. reports the
+    // class or namespace instead of the method.
+    private const string FuncnameAttributes = """
+        *.cs diff=csharp
+        *.c diff=cpp
+        *.h diff=cpp
+        *.cc diff=cpp
+        *.cpp diff=cpp
+        *.cxx diff=cpp
+        *.hh diff=cpp
+        *.hpp diff=cpp
+        *.hxx diff=cpp
+        *.go diff=golang
+        *.java diff=java
+        *.kt diff=kotlin
+        *.kts diff=kotlin
+        *.py diff=python
+        *.rb diff=ruby
+        *.rs diff=rust
+        *.php diff=php
+        *.pl diff=perl
+        *.pm diff=perl
+        *.sh diff=bash
+        *.bash diff=bash
+        *.css diff=css
+        *.html diff=html
+        *.htm diff=html
+        *.md diff=markdown
+        *.markdown diff=markdown
+        *.ex diff=elixir
+        *.exs diff=elixir
+        *.pas diff=pascal
+        *.tex diff=tex
+        *.f90 diff=fortran
+        *.js diff=revue-js
+        *.jsx diff=revue-js
+        *.mjs diff=revue-js
+        *.cjs diff=revue-js
+        *.ts diff=revue-js
+        *.tsx diff=revue-js
+        *.mts diff=revue-js
+        *.cts diff=revue-js
+        """;
+
+    // Git has no built-in JavaScript/TypeScript driver. Lines starting with "!"
+    // are negative patterns that keep control-flow blocks from being reported
+    // as the enclosing function.
+    private const string JsFuncname =
+        "!^[ \t]*(if|else|for|while|switch|catch|do|try|finally|return|with)([ \t(;{]|$)\n" +
+        "^[ \t]*((export[ \t]+)?(default[ \t]+)?(declare[ \t]+)?(abstract[ \t]+)?(async[ \t]+)?(function\\*?|class|interface|enum|namespace|module)[ \t]+[A-Za-z_$].*)$\n" +
+        "^[ \t]*((export[ \t]+)?(const|let|var)[ \t]+[A-Za-z_$][A-Za-z0-9_$]*[ \t]*(:[^=]*)?=[ \t]*(async[ \t]+)?(function|\\(|[A-Za-z_$][A-Za-z0-9_$]*[ \t]*=>).*)$\n" +
+        "^[ \t]*(((public|private|protected|static|async|get|set|readonly|override|abstract)[ \t]+)*\\*?[A-Za-z_$#][A-Za-z0-9_$]*[ \t]*(<[^>]*>)?\\(.*\\)[ \t]*(:.*)?\\{[ \t]*)$";
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string[]> s_diffConfigArgs = new();
+
+    /// <summary>
+    /// Builds a "git diff" argument list that reports the enclosing function in
+    /// each hunk header. Repo .gitattributes still take precedence because
+    /// core.attributesFile is the lowest-priority attributes source; the user's
+    /// own global attributes are carried over so overriding the setting loses
+    /// nothing.
+    /// </summary>
+    public static List<string> DiffArgs(string repoRoot, params string[] args)
+    {
+        var config = s_diffConfigArgs.GetOrAdd(repoRoot, BuildDiffConfigArgs);
+        return [.. config, "diff", .. args];
+    }
+
+    private static string[] BuildDiffConfigArgs(string repoRoot)
+    {
+        try
+        {
+            string? userFile = null;
+            try { userFile = RunGit(["config", "--path", "--get", "core.attributesFile"], repoRoot).Trim(); }
+            catch { /* unset */ }
+            if (string.IsNullOrEmpty(userFile))
+            {
+                var xdg = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                userFile = Path.Combine(string.IsNullOrEmpty(xdg) ? Path.Combine(home, ".config") : xdg, "git", "attributes");
+            }
+
+            // Later lines win within one attributes file, so the user's rules go last.
+            var content = FuncnameAttributes.Replace("\r\n", "\n") + "\n";
+            if (File.Exists(userFile)) content += File.ReadAllText(userFile);
+
+            var dir = Path.Combine(Path.GetTempPath(), "revue");
+            Directory.CreateDirectory(dir);
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content)))[..16];
+            var path = Path.Combine(dir, $"attributes-{hash}");
+            if (!File.Exists(path)) File.WriteAllText(path, content);
+
+            return ["-c", $"core.attributesFile={path.Replace('\\', '/')}", "-c", $"diff.revue-js.xfuncname={JsFuncname}"];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Resolves the commit a side of the base/head comparison reads from, or
+    /// null for the working tree. Mirrors /api/diff: the old side is the merge
+    /// base, the new side is head (the working tree when head is HEAD).
+    /// </summary>
+    public static string? ResolveSideRef(string side, string @base, string head, string repoRoot)
+    {
+        if (side == "old") return GetMergeBase(@base, head, repoRoot);
+        return head == "HEAD" ? null : head;
+    }
+
+    /// <summary>
+    /// Reads a file as it exists on one side of the comparison. Returns null
+    /// when the file doesn't exist there (added on the new side, deleted on the
+    /// old) or when the path escapes the repository.
+    /// </summary>
+    public static byte[]? ReadFileAtSide(string file, string side, string @base, string head, string repoRoot)
+    {
+        var normalized = file.Replace('\\', '/');
+        if (normalized.StartsWith('/') || normalized.Split('/').Contains("..")) return null;
+
+        var rev = ResolveSideRef(side, @base, head, repoRoot);
+        if (rev is null)
+        {
+            var root = Path.GetFullPath(repoRoot);
+            var full = Path.GetFullPath(Path.Combine(root, normalized));
+            if (!full.StartsWith(root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                return null;
+            return File.Exists(full) ? File.ReadAllBytes(full) : null;
+        }
+
+        try { return RunGitBytes(["show", $"{rev}:{normalized}"], repoRoot); }
+        catch { return null; }
+    }
+
     /// <summary>
     /// Returns the current branch name, or null if HEAD is detached (or git fails).
     /// </summary>

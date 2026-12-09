@@ -432,7 +432,7 @@ app.MapGet("/api/diff", (string? repo, string? @base, string? head, bool? ignore
     if (h == "HEAD")
     {
         var mergeBase = GitHelper.GetMergeBase(b, "HEAD", r.Path);
-        var gitArgs = new List<string> { "diff", "--unified=5" };
+        var gitArgs = GitHelper.DiffArgs(r.Path, "--unified=5");
         if (wsFlag != null) gitArgs.Add(wsFlag);
         gitArgs.Add(mergeBase);
         raw = GitHelper.RunGit([.. gitArgs], r.Path);
@@ -443,7 +443,7 @@ app.MapGet("/api/diff", (string? repo, string? @base, string? head, bool? ignore
     }
     else
     {
-        var gitArgs = new List<string> { "diff", "--unified=5" };
+        var gitArgs = GitHelper.DiffArgs(r.Path, "--unified=5");
         if (wsFlag != null) gitArgs.Add(wsFlag);
         gitArgs.Add($"{b}...{h}");
         raw = GitHelper.RunGit([.. gitArgs], r.Path);
@@ -485,7 +485,7 @@ app.MapGet("/api/file-diff", (string? repo, string? @base, string? head, string?
     if (h == "HEAD")
     {
         var mergeBase = GitHelper.GetMergeBase(b, "HEAD", r.Path);
-        var gitArgs = new List<string> { "diff", $"--unified={contextLines}" };
+        var gitArgs = GitHelper.DiffArgs(r.Path, $"--unified={contextLines}");
         if (wsFlag != null) gitArgs.Add(wsFlag);
         gitArgs.AddRange([mergeBase, "--", file]);
         raw = GitHelper.RunGit([.. gitArgs], r.Path);
@@ -496,13 +496,55 @@ app.MapGet("/api/file-diff", (string? repo, string? @base, string? head, string?
     }
     else
     {
-        var gitArgs = new List<string> { "diff", $"--unified={contextLines}" };
+        var gitArgs = GitHelper.DiffArgs(r.Path, $"--unified={contextLines}");
         if (wsFlag != null) gitArgs.Add(wsFlag);
         gitArgs.AddRange([$"{b}...{h}", "--", file]);
         raw = GitHelper.RunGit([.. gitArgs], r.Path);
     }
     var files = GitHelper.ParseDiff(raw);
     return Results.Json(files.FirstOrDefault(), jsonOpts);
+}));
+
+// GET /api/file-content?repo=Z&base=X&head=Y&file=F&side=old|new
+// Whole-file text for one side of the comparison, backing the per-file
+// base/head views and the markdown preview.
+app.MapGet("/api/file-content", (string? repo, string? @base, string? head, string? file, string? side) => WithRepo(repo, r =>
+{
+    if (string.IsNullOrWhiteSpace(file)) return Results.BadRequest("file parameter required");
+    if (side is not ("old" or "new")) return Results.BadRequest("side must be 'old' or 'new'");
+    var bytes = GitHelper.ReadFileAtSide(file, side, @base ?? r.DefaultBase, head ?? "HEAD", r.Path);
+    if (bytes is null) return Results.Json(new { exists = false, binary = false, content = (string?)null }, jsonOpts);
+    if (Array.IndexOf(bytes, (byte)0, 0, Math.Min(bytes.Length, 8000)) >= 0)
+        return Results.Json(new { exists = true, binary = true, content = (string?)null }, jsonOpts);
+    var content = System.Text.Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+    return Results.Json(new { exists = true, binary = false, content = (string?)content }, jsonOpts);
+}));
+
+// GET /api/raw?repo=Z&base=X&head=Y&file=F&side=old|new
+// Raw bytes of a file on one side, so rendered markdown can show images it
+// references by relative path.
+app.MapGet("/api/raw", (string? repo, string? @base, string? head, string? file, string? side, HttpContext ctx) => WithRepo(repo, r =>
+{
+    if (string.IsNullOrWhiteSpace(file)) return Results.BadRequest("file parameter required");
+    var bytes = GitHelper.ReadFileAtSide(file, side == "old" ? "old" : "new", @base ?? r.DefaultBase, head ?? "HEAD", r.Path);
+    if (bytes is null) return Results.NotFound();
+    // The file comes from the branch under review, which may not be trusted;
+    // opened directly, an SVG would otherwise run script on revue's origin.
+    ctx.Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+    ctx.Response.Headers.XContentTypeOptions = "nosniff";
+    var contentType = Path.GetExtension(file).ToLowerInvariant() switch
+    {
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".gif" => "image/gif",
+        ".webp" => "image/webp",
+        ".bmp" => "image/bmp",
+        ".ico" => "image/x-icon",
+        // Served as an image only; the CSP above keeps embedded script inert.
+        ".svg" => "image/svg+xml",
+        _ => "application/octet-stream",
+    };
+    return Results.File(bytes, contentType);
 }));
 
 // GET /api/comments?repo=X
